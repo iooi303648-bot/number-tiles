@@ -1,7 +1,7 @@
 // 두루미큐브 — 화면과 버튼을 연결하는 코드
 (function () {
   "use strict";
-  const VERSION = "20261202-0439";
+  const VERSION = "20261202-1221";
   const R = self.Rules;
   const Bot = self.Bot;
   const { cleanText } = self.ChatFilter;
@@ -417,7 +417,7 @@
   function ensureDraft(me) {
     if (myTurn()) {
       if (!draft || draft.turnNo !== state.turnNo || draft.round !== state.round) {
-        draft = { turnNo: state.turnNo, round: state.round, board: state.board.map((s) => s.slice()) };
+        draft = { turnNo: state.turnNo, round: state.round, board: state.board.map((s) => s.slice()), history: [] };
         selected.clear();
       }
     } else if (draft) {
@@ -533,7 +533,7 @@
     }
     if (!sets.length && !editing) nodes.push(el("p", "board-empty", "아직 판이 비어 있어요"));
     board.replaceChildren(...nodes);
-    fitTiles(board, "--bt", 46, board.clientWidth < 600 ? 18 : 24);
+    fitTiles(board, "--bt", 46, board.clientWidth < 600 ? 26 : 24); // 휴대폰에서도 손가락으로 누르기 좋은 크기
 
     const note = $("board-note");
     let text = noteText;
@@ -582,7 +582,7 @@
     hint.className = "board-note";
     hint.classList.remove("hidden");
     const changed = JSON.stringify(draft.board) !== JSON.stringify(state.board);
-    undo.disabled = !changed;
+    undo.disabled = !draft.history.length;
     const check = R.checkTurn(state.board, me.rack, me.opened, state.settings.firstMeld, draft.board);
     commit.disabled = !check.ok;
     if (noteText) {
@@ -639,6 +639,30 @@
     return board.filter((s) => s.length).map((s) => (R.isValidSet(s) ? R.arrangeSet(s) : s));
   }
 
+  // 되돌리기: 내 차례에 한 행동마다 바로 전 모습(판 + 받침대 순서)을 쌓아 두어요
+  function snapshot() {
+    return { board: draft.board.map((set) => set.slice()), rack: rackOrder.slice() };
+  }
+  function remember(before) {
+    if (!draft) return;
+    const now = snapshot();
+    if (JSON.stringify(now) === JSON.stringify(before)) return; // 바뀐 게 없으면 기록 안 함
+    draft.history.push(before);
+    if (draft.history.length > 200) draft.history.shift();
+  }
+  function undoOnce() {
+    if (!draft || !draft.history.length) return;
+    const prev = draft.history.pop();
+    draft.board = prev.board;
+    const key = rackOrder.key;
+    rackOrder = prev.rack;
+    rackOrder.key = key;
+    save(key, JSON.stringify(rackOrder));
+    selected.clear();
+    sound.play("tap");
+    renderGame(R.findPlayer(state, myId));
+  }
+
   // ids 를 dest 로 옮겨요. dest: {type:"set", index, pos} | {type:"new"} | {type:"rack", pos}
   function moveTiles(ids, dest) {
     const me = R.findPlayer(state, myId);
@@ -655,6 +679,7 @@
       sound.play("bad");
       return;
     }
+    const before = draft ? snapshot() : null;
     // 빼기
     let targetSet = dest.type === "set" ? draft.board[dest.index] : null;
     if (draft) {
@@ -690,6 +715,7 @@
       }
       draft.board = cleanBoard(draft.board);
     }
+    if (before) remember(before);
     selected.clear();
     sound.play("place");
     renderGame(me);
@@ -703,9 +729,11 @@
     const me = R.findPlayer(state, myId);
     const key = (t) => (R.isJoker(t) ? 999 : byColor ? R.COLORS.indexOf(R.tileColor(t)) * 20 + R.tileNum(t) : R.tileNum(t) * 10 + R.COLORS.indexOf(R.tileColor(t)));
     const k = rackOrder.key;
+    const before = draft ? snapshot() : null;
     rackOrder = rackOrder.slice().sort((a, b) => key(a) - key(b));
     rackOrder.key = k;
     save(k, JSON.stringify(rackOrder));
+    if (before) remember(before);
     sound.play("tap");
     renderGame(me);
   }
@@ -1073,13 +1101,7 @@
       return s;
     }));
     $("commit").addEventListener("click", commit);
-    $("undo").addEventListener("click", () => {
-      if (!draft) return;
-      draft.board = state.board.map((s) => s.slice());
-      selected.clear();
-      sound.play("tap");
-      renderGame(R.findPlayer(state, myId));
-    });
+    $("undo").addEventListener("click", undoOnce);
     $("draw").addEventListener("click", drawOne);
     $("sort-num").addEventListener("click", () => sortRack(false));
     $("sort-color").addEventListener("click", () => sortRack(true));
@@ -1090,7 +1112,9 @@
     document.addEventListener("pointermove", onPointerMove);
     document.addEventListener("pointerup", onPointerUp);
     document.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
-    document.addEventListener("lostpointercapture", (e) => { if (drag && drag.started && e.pointerId === drag.pointerId) cancelDrag(); });
+    // 터치는 처음 누른 타일이 신호를 먼저 잡고 있다가 넘겨줘요. 그 '넘겨줌'은 무시하고,
+    // 우리가 잡은 신호(문서 전체)를 잃었을 때만 끌기를 취소해요.
+    document.addEventListener("lostpointercapture", (e) => { if (drag && drag.started && e.pointerId === drag.pointerId && e.target === document.documentElement) cancelDrag(); });
     // 끄는 중에 다른 창으로 가거나, 오른쪽 클릭 메뉴가 뜨거나, 화면이 가려지면 원래 자리로
     window.addEventListener("blur", cancelDrag);
     document.addEventListener("contextmenu", (e) => { if (drag) { e.preventDefault(); cancelDrag(); } });
@@ -1128,5 +1152,5 @@
 
   // 테스트용 (화면 검사 스크립트가 읽어요)
   // 실제 게임 주소에서는 만들지 않아요 (개발자 도구로 남의 타일을 쉽게 보지 못하게)
-  if (location.hostname === "localhost") self.__nt = { get state() { return state; }, get draft() { return draft; }, myId };
+  if (location.hostname === "localhost") self.__nt = { get state() { return state; }, get draft() { return draft; }, get net() { return net; }, get room() { return roomCode; }, myId };
 })();
