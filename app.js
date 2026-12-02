@@ -1,7 +1,7 @@
 // 두루미큐브 — 화면과 버튼을 연결하는 코드
 (function () {
   "use strict";
-  const VERSION = "20261202-0335";
+  const VERSION = "20261202-0439";
   const R = self.Rules;
   const Bot = self.Bot;
   const { cleanText } = self.ChatFilter;
@@ -729,12 +729,34 @@
       if (draft && tile.closest("#board")) { toast("처음 낼 때는 판에 있던 줄을 건드릴 수 없어요."); }
       return;
     }
+    if (drag) {
+      if (drag.pointerId !== e.pointerId) return; // 끄는 중에 다른 손가락이 닿으면 무시
+      cancelDrag(); // 지난번에 '손 뗌' 신호를 못 받았으면 정리하고 새로 시작
+    }
     e.preventDefault();
     drag = { id, x: e.clientX, y: e.clientY, started: false, pointerId: e.pointerId, ghost: null, ids: null };
   }
 
+  // 끌기를 끝내고 화면을 깨끗이 정리 (떠 있는 타일, 흐린 타일, 노란 표시)
+  function clearDragMarks() {
+    document.querySelectorAll(".ghost").forEach((n) => n.remove());
+    document.querySelectorAll(".lifted").forEach((n) => n.classList.remove("lifted"));
+    document.querySelectorAll(".drop-on").forEach((n) => n.classList.remove("drop-on"));
+    document.body.classList.remove("dragging");
+  }
+  function cancelDrag() {
+    if (!drag) return;
+    const started = drag.started;
+    try { if (started) document.documentElement.releasePointerCapture(drag.pointerId); } catch { /* 이미 풀림 */ }
+    drag = null;
+    clearDragMarks();
+    if (started && state && state.phase === "play") renderGame(R.findPlayer(state, myId));
+  }
+
   function onPointerMove(e) {
     if (!drag || e.pointerId !== drag.pointerId) return;
+    // 마우스 버튼이 이미 떼어진 채로 돌아왔으면(창 밖에서 뗌) 그 자리에 놓아요
+    if (e.pointerType === "mouse" && e.buttons === 0) return onPointerUp(e);
     if (!drag.started) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 7) return;
       drag.started = true;
@@ -743,6 +765,8 @@
       drag.ids.forEach((t) => ghost.append(tileNode(t)));
       document.body.append(ghost);
       drag.ghost = ghost;
+      // 창 밖으로 나가서 손을 떼도 '손 뗌' 신호를 받도록
+      try { document.documentElement.setPointerCapture(e.pointerId); } catch { /* 지원 안 하면 그냥 진행 */ }
       document.body.classList.add("dragging");
       document.querySelectorAll(".tile[data-id]").forEach((n) => { if (drag.ids.includes(Number(n.dataset.id))) n.classList.add("lifted"); });
       sound.play("pick");
@@ -757,8 +781,8 @@
     if (!drag || e.pointerId !== drag.pointerId) return;
     const d = drag;
     drag = null;
-    document.body.classList.remove("dragging");
-    document.querySelectorAll(".drop-on").forEach((n) => n.classList.remove("drop-on"));
+    try { if (d.started) document.documentElement.releasePointerCapture(d.pointerId); } catch { /* 이미 풀림 */ }
+    clearDragMarks();
     if (!d.started) {
       // 눌러서 고르기
       if (selected.has(d.id)) selected.delete(d.id);
@@ -766,8 +790,6 @@
       sound.play("tap");
       return renderGame(R.findPlayer(state, myId));
     }
-    d.ghost.remove();
-    document.querySelectorAll(".lifted").forEach((n) => n.classList.remove("lifted"));
     const target = dropTarget(e.clientX, e.clientY);
     if (!target) return renderGame(R.findPlayer(state, myId));
     moveTiles(d.ids, target.dest);
@@ -1067,7 +1089,12 @@
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("pointermove", onPointerMove);
     document.addEventListener("pointerup", onPointerUp);
-    document.addEventListener("pointercancel", (e) => { if (drag) { drag.started && drag.ghost && drag.ghost.remove(); drag = null; document.body.classList.remove("dragging"); document.querySelectorAll(".lifted").forEach((n) => n.classList.remove("lifted")); } });
+    document.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
+    document.addEventListener("lostpointercapture", (e) => { if (drag && drag.started && e.pointerId === drag.pointerId) cancelDrag(); });
+    // 끄는 중에 다른 창으로 가거나, 오른쪽 클릭 메뉴가 뜨거나, 화면이 가려지면 원래 자리로
+    window.addEventListener("blur", cancelDrag);
+    document.addEventListener("contextmenu", (e) => { if (drag) { e.preventDefault(); cancelDrag(); } });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) cancelDrag(); });
     window.addEventListener("resize", () => { if (state && activeScreen === "game") renderGame(R.findPlayer(state, myId)); });
     setInterval(() => { if (activeScreen === "game") tickTimer(); }, 250);
     show("home");
