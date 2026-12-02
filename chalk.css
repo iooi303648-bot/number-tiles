@@ -201,3 +201,6 @@ body {
 .board.has-selection .newzone, .board.has-selection .set-plus { border-color: var(--mark); color: var(--mark); }
 /* 알림은 위쪽 가운데: 결과 화면의 버튼을 가리지 않게 */
 .toast { top: 14px; bottom: auto; z-index: 70; }
+
+/* 휴대폰: 타일을 너무 작게 줄이지 않고, 판이 넘치면 판 안에서 위아래로 밀어 봐요 */
+@media (max-width: 820px) { .board { overflow-y: auto; overscroll-behavior: contain; } }
